@@ -3,8 +3,6 @@ import type { GuestId, PartyContext, QueueItem } from '../types';
 /** Decides what plays next. */
 export interface OrderingStrategy {
 	id: string;
-	/** Upvotes move songs, so guests get the button. */
-	usesUpvotes?: boolean;
 	/**
 	 * Which queued songs may trade places: two from the same guest (`own`), or any two (`any`).
 	 * Unset when the order isn't anyone's to arrange. Who may ask is up to the governance mode.

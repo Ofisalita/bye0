@@ -186,6 +186,13 @@ async function handle(ws: Socket, msg: ClientMessage) {
 			return done(party.swap(me, msg.itemId, msg.otherId, now));
 		case 'upvote':
 			return done(party.upvote(me, msg.itemId, now));
+		case 'emote': {
+			// Too soon or unknown: dropped quietly, like a tap that didn't land. Nothing to save either.
+			if (!party.emote(me, msg.emote, now)) return;
+			const player = party.player && sockets.get(party.player);
+			if (player) send(player, { t: 'emote', emote: msg.emote, from: me });
+			return;
+		}
 		case 'pick':
 			return done(party.pick(me, msg.itemId, msg.candidateIndex, now));
 		case 'settings':

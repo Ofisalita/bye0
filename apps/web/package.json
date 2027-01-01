@@ -29,6 +29,8 @@
 	},
 	"dependencies": {
 		"@bye0/shared": "workspace:*",
+		"butterchurn": "2.6.7",
+		"butterchurn-presets": "2.4.7",
 		"qrcode": "^1.5.4"
 	}
 }

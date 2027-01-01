@@ -1,4 +1,4 @@
-import type { ClientMessage, ErrorCode, Guest, PartySettings, PartyState, SearchResult, ServerMessage } from '@bye0/shared';
+import type { ClientMessage, Emote, ErrorCode, Guest, GuestId, PartySettings, PartyState, SearchResult, ServerMessage } from '@bye0/shared';
 
 const TOKEN_KEY = 'bye0.token';
 const PARTY_KEY = 'bye0.party';
@@ -42,6 +42,7 @@ export class PartyClient {
 	me = $derived<Guest | undefined>(this.state?.guests.find((g) => g.id === this.you));
 	isHost = $derived(this.me?.role === 'host');
 
+	private emoteListener: ((emote: Emote, from: GuestId) => void) | null = null;
 	private ws: WebSocket | null = null;
 	private entry: Entry | null = null;
 	private retry: ReturnType<typeof setTimeout> | undefined;
@@ -69,6 +70,12 @@ export class PartyClient {
 		if (this.ws?.readyState !== WebSocket.OPEN) return false;
 		this.ws.send(JSON.stringify(msg));
 		return true;
+	}
+
+	/** Calls back for every emote, which only the Player gets. Returns how to stop. */
+	onEmote(listener: (emote: Emote, from: GuestId) => void): () => void {
+		this.emoteListener = listener;
+		return () => (this.emoteListener = null);
 	}
 
 	/** Drops the connection without leaving the party. */
@@ -127,6 +134,9 @@ export class PartyClient {
 				break;
 			case 'search.results':
 				this.search = { q: msg.q, results: msg.results };
+				break;
+			case 'emote':
+				this.emoteListener?.(msg.emote, msg.from);
 				break;
 			case 'ended':
 				this.leave();

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { CONFIRM_CHOICES, CONFIRM_MS, DEFAULT_SETTINGS } from '@bye0/shared';
+import { COMEBACK_REST_MS, CONFIRM_CHOICES, CONFIRM_MS, DEFAULT_SETTINGS, EMOTE_GAP_MS } from '@bye0/shared';
 import { youtubeId } from './matching';
 import { Party, type ResolvedTrack } from './party';
 import { CODE_GRACE_MS, CODE_ROTATE_MS, PARTY_TTL_MS, Registry, WRONG_CODE_WINDOW_MS, WRONG_CODES_PER_WINDOW } from './registry';
@@ -207,6 +207,124 @@ describe('Party', () => {
 		party.upvote(host, b1!.id, 6);
 		party.kick(host, ana);
 		expect(party.state(9).queue).toMatchObject([{ title: 'b1', upvotes: { [host]: 6 } }]);
+	});
+
+	test('fire: the playing song takes it too, keeps what it got in the queue, and loses a kicked guest\'s', () => {
+		const { party, host, ana, beto } = setup();
+		party.add(ana, track('a1'), 1);
+		const [a1] = party.state(1).queue;
+		party.upvote(beto, a1!.id, 2);
+		party.start(host, 3);
+		const fires = () => party.state(9).nowPlaying!.item.upvotes;
+		expect(party.nowPlaying!.item.id).toBe(a1!.id);
+		expect(party.upvote(host, a1!.id, 4)).toBeNull();
+		expect(fires()).toEqual({ [beto]: 2, [host]: 4 });
+		expect(party.upvote(ana, a1!.id, 5)).toBe('not-allowed');
+		expect(party.upvote(host, a1!.id, 6)).toBeNull();
+		expect(fires()).toEqual({ [beto]: 2 });
+		party.kick(host, beto);
+		expect(fires()).toEqual({});
+	});
+
+	describe('comeback', () => {
+		const HOUR = COMEBACK_REST_MS;
+		/** a1 (one fire) and b1 (two) have played; x, with no fire, is on and the queue is empty. */
+		function played(settings = {}) {
+			const all = setup(settings);
+			const { party, host, ana, beto } = all;
+			party.start(host, 0);
+			const end = (now: number) => party.ended('conn-host', party.nowPlaying!.item.id, now);
+			party.claimPlayer('conn-host');
+			for (const [i, title] of ['a1', 'b1', 'x'].entries()) {
+				party.add(title === 'b1' ? beto : ana, track(title), i);
+				const fans = title === 'a1' ? [host] : title === 'b1' ? [host, ana] : [];
+				for (const fan of fans) party.upvote(fan, party.nowPlaying!.item.title === title ? party.nowPlaying!.item.id : '', i);
+				if (title !== 'x') end(i);
+			}
+			return { ...all, end };
+		}
+
+		test('an empty queue brings back the song with most fire, once it has rested', () => {
+			const { party, beto, end } = played();
+			expect(party.state(HOUR - 1).comeback).toBeNull();
+			expect(party.state(HOUR + 5).comeback).toEqual({ title: 'b1', artists: ['x'], fires: 2 });
+			end(HOUR + 5);
+			const item = party.nowPlaying!.item;
+			expect(item).toMatchObject({ title: 'b1', returned: true, upvotes: {}, addedBy: '' });
+			// It's nobody's now, so whoever added it the first time may fire it too.
+			expect(party.upvote(beto, item.id, HOUR + 6)).toBeNull();
+			expect(party.state(HOUR + 6).comeback?.title).toBe('a1');
+			end(HOUR + 7);
+			expect(party.nowPlaying?.item.title).toBe('a1');
+			end(HOUR + 8);
+			expect(party.nowPlaying).toBeNull(); // nothing rested is left
+		});
+
+		test('a song somebody adds goes first', () => {
+			const { party, ana, end } = played();
+			party.add(ana, track('a2'), HOUR + 1);
+			expect(party.state(HOUR + 5).comeback).toBeNull();
+			end(HOUR + 5);
+			expect(party.nowPlaying?.item).toMatchObject({ title: 'a2', addedBy: ana });
+		});
+
+		test('recent fire counts more', () => {
+			const { party, host, ana, end } = played();
+			party.add(ana, track('late'), HOUR);
+			end(HOUR * 3);
+			party.upvote(host, party.nowPlaying!.item.id, HOUR * 3);
+			party.add(ana, track('y'), HOUR * 3);
+			end(HOUR * 3);
+			expect(party.state(HOUR * 4 + 1).comeback?.title).toBe('late');
+		});
+
+		test('not when turned off, skipped, unplayable, too long, and without a kicked guest\'s fire', () => {
+			const title = (p: Party) => p.state(HOUR + 5).comeback?.title;
+			const off = played({ autoPick: false });
+			expect(title(off.party)).toBeUndefined();
+			off.end(HOUR + 5);
+			expect(off.party.nowPlaying).toBeNull();
+
+			const { party, host, ana } = played();
+			party.patchSettings({ maxDurationMs: 60_000 });
+			expect(title(party)).toBeUndefined();
+			party.patchSettings({ maxDurationMs: null });
+			party.kick(host, ana);
+			expect(party.state(HOUR + 5).comeback).toMatchObject({ title: 'b1', fires: 1 });
+
+			for (const how of ['skip', 'error'] as const) {
+				const { party, host, ana } = setup({ governance: 'dictatorship' });
+				party.start(host, 0);
+				party.claimPlayer('conn-host');
+				party.add(ana, track('a1'), 1);
+				party.upvote(host, party.nowPlaying!.item.id, 1);
+				party.add(ana, track('a2'), 1);
+				if (how === 'skip') party.skip(host, 2);
+				else party.playerError('conn-host', party.nowPlaying!.item.id, 2);
+				expect(party.nowPlaying?.item.title).toBe('a2');
+				expect(title(party)).toBeUndefined();
+			}
+		});
+
+		test('survives a restart, and older snapshots still load', () => {
+			const snapshot = JSON.parse(JSON.stringify(played().party.snapshot()));
+			expect(Party.restore(snapshot).state(HOUR + 5).comeback?.title).toBe('b1');
+			delete snapshot.played;
+			delete snapshot.settings.autoPick;
+			const old = Party.restore(snapshot);
+			expect(old.state(HOUR + 5).comeback).toBeNull();
+			expect(old.settings.autoPick).toBe(true);
+		});
+	});
+
+	test('emotes: only the known ones, with a short gap per guest', () => {
+		const { party, ana, beto } = setup();
+		expect(party.emote(ana, '😂', 0)).toBe(true);
+		expect(party.emote(ana, '💀', EMOTE_GAP_MS - 1)).toBe(false);
+		expect(party.emote(beto, '💀', 1)).toBe(true);
+		expect(party.emote(ana, '💀', EMOTE_GAP_MS)).toBe(true);
+		expect(party.emote(ana, '<b>', 9_999)).toBe(false);
+		expect(party.emote('nobody', '😂', 9_999)).toBe(false);
 	});
 
 	test('swap: guests rearrange their own songs; under anarchy anyone moves anything the order allows', () => {

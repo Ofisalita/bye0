@@ -205,9 +205,11 @@ shut down in 2022 (only static dumps remain).
 ## 8. Roadmap (post-v1, in dependency order)
 
 1. **Skins** — on top of the v1 theming layer.
-2. **Visualizer** — on a web host it **must use the microphone** (`getUserMedia` + Web Audio `AnalyserNode`),
-   because the browser can't read YouTube/DRM audio.
-3. **Auto-fill** — learn from what's been played *in the current party* (parties are ephemeral). Candidate sources:
+2. **Visualizer** — *shipped for Chrome and its relatives on a computer.* The page can't read YouTube's audio
+   directly, but there it can ask to share its own tab and hear that (`getDisplayMedia` + Web Audio); no microphone.
+   Still open: the other browsers, and **whether YouTube's terms allow analysing the sound (unverified)**.
+3. **Auto-fill** — *first step shipped:* an empty queue brings back songs that got fire in the current party.
+   Next, songs the party hasn't heard (parties are ephemeral). Candidate sources:
    ListenBrainz / Last.fm similar-artist/track APIs **(verify terms and limits)**. Spotify recommendations aren't
    available.
 4. **Auto-mix / crossfade** — on the web host this means two YouTube players with `setVolume` ramps.

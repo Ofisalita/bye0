@@ -1,17 +1,22 @@
 import {
 	CONFIRM_CHOICES,
 	CONFIRM_MS,
+	EMOTE_GAP_MS,
+	EMOTES,
 	DEFAULT_SETTINGS,
 	GOVERNANCES,
 	isLocked,
 	NICKNAME_MAX,
 	ORDERINGS,
 	canSwap,
+	pickComeback,
+	VISUALS,
 	type Candidate,
 	type ErrorCode,
 	type Guest,
 	type GuestId,
 	type Intent,
+	type PlayedSong,
 	type PartyContext,
 	type PartySettings,
 	type PartyState,
@@ -43,6 +48,8 @@ export interface CollectionTrack {
 
 type Result = ErrorCode | null;
 
+const videoId = (item: QueueItem) => item.candidates[item.candidateIndex]!.videoId;
+
 /**
  * Everything about a party that should survive a server restart, as plain JSON.
  * Connections don't: clients reconnect and resume, and the player claims its role again.
@@ -64,6 +71,8 @@ export interface PartySnapshot {
 	queue: QueueItem[];
 	lastPlayedAt: Record<GuestId, number>;
 	hostIps: string[];
+	/** Missing from snapshots older than it. */
+	played?: [string, PlayedSong][];
 }
 
 /**
@@ -87,6 +96,9 @@ export class Party {
 	private banned = new Set<string>();
 	private queue: QueueItem[] = [];
 	private nextSlot = 0;
+	/** Songs that may come back, by the video that played. */
+	private played = new Map<string, PlayedSong>();
+	private lastEmoteAt = new Map<GuestId, number>();
 	/** connection id → guest; one guest may have several tabs open. */
 	private conns = new Map<string, GuestId>();
 	private playerConn: string | null = null;
@@ -121,7 +133,8 @@ export class Party {
 			banned: [...this.banned],
 			queue: this.queue,
 			lastPlayedAt: this.lastPlayedAt,
-			hostIps: [...this.hostIps]
+			hostIps: [...this.hostIps],
+			played: [...this.played]
 		};
 	}
 
@@ -144,6 +157,7 @@ export class Party {
 		party.nextSlot = Math.max(-1, ...party.queue.map((i) => i.slot)) + 1;
 		party.lastPlayedAt = s.lastPlayedAt;
 		party.hostIps = new Set(s.hostIps);
+		party.played = new Map(s.played);
 		return party;
 	}
 
@@ -170,6 +184,7 @@ export class Party {
 	}
 
 	state(now: number): PartyState {
+		const comeback = this.comeback(now);
 		return {
 			id: this.id,
 			code: this.code,
@@ -178,6 +193,7 @@ export class Party {
 			guests: [...this.guests.values()],
 			queue: this.orderedQueue(now),
 			nowPlaying: this.nowPlaying,
+			comeback: this.nowPlaying && comeback ? { title: comeback.title, artists: comeback.artists, fires: Object.keys(comeback.upvotes).length } : null,
 			settings: this.settings,
 			playerId: this.playerConn ? (this.conns.get(this.playerConn) ?? null) : null,
 			serverNow: now
@@ -249,7 +265,8 @@ export class Party {
 		}
 		this.guests.delete(guestId);
 		this.queue = this.queue.filter((i) => i.addedBy !== guestId);
-		for (const item of this.queue) delete item.upvotes[guestId];
+		for (const item of [...this.songs(), ...this.played.values()]) delete item.upvotes[guestId];
+		this.lastEmoteAt.delete(guestId);
 		const conns = [...this.conns].filter(([, id]) => id === guestId).map(([c]) => c);
 		for (const c of conns) this.disconnect(c);
 		return conns;
@@ -290,6 +307,8 @@ export class Party {
 			typeof next.locked !== 'boolean' ||
 			typeof next.sameNetwork !== 'boolean' ||
 			typeof next.allowCollections !== 'boolean' ||
+			typeof next.autoPick !== 'boolean' ||
+			!(next.visual === null || VISUALS.includes(next.visual)) ||
 			!posOrNull(next.autoLockMs) ||
 			!posOrNull(next.maxDurationMs) ||
 			!posOrNull(next.maxQueuedPerGuest) ||
@@ -311,7 +330,9 @@ export class Party {
 			locked: next.locked,
 			autoLockMs: next.autoLockMs,
 			sameNetwork: next.sameNetwork,
-			allowCollections: next.allowCollections
+			allowCollections: next.allowCollections,
+			autoPick: next.autoPick,
+			visual: next.visual
 		};
 		// Nobody is left waiting for an approval that is no longer asked for.
 		if (!this.settings.approveJoins) for (const g of this.guests.values()) delete g.pending;
@@ -433,7 +454,11 @@ export class Party {
 		const res = this.resolve({ type: 'skip', by }, now);
 		if (res.kind === 'deny') return res.reason;
 		if (res.kind === 'vote' && res.have < res.needed) np.skipVotes.push(by);
-		else this.advance(now);
+		else {
+			this.advance(now);
+			// Skipped songs had their chance.
+			this.played.delete(videoId(np.item));
+		}
 		return null;
 	}
 
@@ -467,15 +492,28 @@ export class Party {
 		return null;
 	}
 
-	/** Gives a queued song `by`'s upvote, or takes it back. Nobody upvotes their own. */
+	/** Gives a song, queued or playing, `by`'s fire, or takes it back. Nobody fires their own. */
 	upvote(by: GuestId, itemId: string, now: number): Result {
-		const item = this.queue.find((i) => i.id === itemId);
+		const item = this.songs().find((i) => i.id === itemId);
 		if (!item) return 'bad-request';
 		if (!this.guests.has(by) || item.addedBy === by) return 'not-allowed';
 		if (Object.hasOwn(item.upvotes, by)) delete item.upvotes[by];
 		else item.upvotes[by] = now;
 		this.lastActivity = now;
 		return null;
+	}
+
+	/** Whether `by` may show this emote now. */
+	emote(by: GuestId, emote: unknown, now: number): boolean {
+		if (!this.guests.has(by) || !(EMOTES as readonly unknown[]).includes(emote)) return false;
+		if (now - (this.lastEmoteAt.get(by) ?? -Infinity) < EMOTE_GAP_MS) return false;
+		this.lastEmoteAt.set(by, now);
+		return true;
+	}
+
+	/** The connection that runs the Player view. */
+	get player(): string | null {
+		return this.playerConn;
 	}
 
 	/** Picks which of an item's top candidates plays, queued or already playing. */
@@ -539,11 +577,43 @@ export class Party {
 			np.item.candidateIndex++;
 			np.positionMs = 0;
 			np.positionAt = now;
-		} else this.advance(now);
+		} else {
+			this.advance(now);
+			this.played.delete(videoId(np.item));
+		}
 		return true;
 	}
 
 	// --- internals ---
+
+	/** Everything guests can react to: the queue and whatever is playing. */
+	private songs(): QueueItem[] {
+		return this.nowPlaying ? [this.nowPlaying.item, ...this.queue] : this.queue;
+	}
+
+	/** What plays once the queue is empty. Album songs still being looked up count as queued. */
+	private comeback(now: number): PlayedSong | null {
+		if (!this.started || !this.settings.autoPick || this.queue.length) return null;
+		// Not the one that's on, which may itself be back.
+		const on = this.nowPlaying && videoId(this.nowPlaying.item);
+		const others = [...this.played].filter(([id]) => id !== on).map(([, song]) => song);
+		return pickComeback(others, this.settings.maxDurationMs, now);
+	}
+
+	/** Keeps a song that got fire, now or an earlier time it played. */
+	private remember(item: QueueItem, now: number): void {
+		const key = videoId(item);
+		const upvotes = { ...this.played.get(key)?.upvotes, ...item.upvotes };
+		if (!Object.keys(upvotes).length) return;
+		this.played.set(key, {
+			title: item.title,
+			artists: item.artists,
+			durationMs: item.durationMs,
+			candidates: item.candidates.slice(item.candidateIndex, item.candidateIndex + CONFIRM_CHOICES),
+			upvotes,
+			endedAt: now
+		});
+	}
 
 	is(id: GuestId, role: Role): boolean {
 		return this.guests.get(id)?.role === role;
@@ -560,9 +630,25 @@ export class Party {
 
 	private advance(now: number): void {
 		// Stubs wait until they're looked up; the next playable song goes first.
-		const next = this.orderedQueue(now).find((i) => i.source === undefined);
+		if (this.nowPlaying) this.remember(this.nowPlaying.item, now);
+		const back = this.comeback(now);
+		const next: QueueItem | undefined = back
+			? {
+					id: crypto.randomUUID(),
+					addedBy: '',
+					addedAt: now,
+					slot: this.nextSlot++,
+					title: back.title,
+					artists: back.artists,
+					durationMs: back.durationMs,
+					candidates: back.candidates,
+					candidateIndex: 0,
+					upvotes: {},
+					returned: true
+				}
+			: this.orderedQueue(now).find((i) => i.source === undefined);
 		this.queue = this.queue.filter((i) => i !== next);
-		if (next) this.lastPlayedAt[next.addedBy] = now;
+		if (next && !next.returned) this.lastPlayedAt[next.addedBy] = now;
 		this.nowPlaying = next
 			? { item: next, positionMs: 0, positionAt: now, paused: false, skipVotes: [] }
 			: null;

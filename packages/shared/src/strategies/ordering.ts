@@ -1,3 +1,4 @@
+import { fireCount } from '../fire';
 import type { QueueItem } from '../types';
 import type { OrderingStrategy } from './types';
 
@@ -10,13 +11,10 @@ export const fifo: OrderingStrategy = {
 	order: (queue) => [...queue].sort(bySlot)
 };
 
-const upvotes = (item: QueueItem) => Object.keys(item.upvotes).length;
-
 /** Most upvotes first; ties in add order. */
 export const voteRanked: OrderingStrategy = {
 	id: 'vote-ranked',
-	usesUpvotes: true,
-	order: (queue) => [...queue].sort((a, b) => upvotes(b) - upvotes(a) || bySlot(a, b))
+	order: (queue) => [...queue].sort((a, b) => fireCount(b) - fireCount(a) || bySlot(a, b))
 };
 
 /** A vote is worth half as much every time this long passes. */
@@ -29,7 +27,6 @@ export const HOT_HALF_LIFE_MS = 10 * 60_000;
  */
 export const hot: OrderingStrategy = {
 	id: 'hot',
-	usesUpvotes: true,
 	order(queue, ctx) {
 		const heat = new Map(
 			queue.map((item) => [

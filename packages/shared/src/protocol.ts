@@ -16,8 +16,10 @@ export type ClientMessage =
 	| { t: 'bump'; itemId: string }
 	/** Two queued songs trade places. */
 	| { t: 'swap'; itemId: string; otherId: string }
-	/** Give a queued song your upvote, or take it back. */
+	/** Give fire to a queued song or the one playing, or take it back. */
 	| { t: 'upvote'; itemId: string }
+	/** Shows an emote on the Player's screen for a moment. */
+	| { t: 'emote'; emote: Emote }
 	/** Choose which candidate plays: the adder while `confirmBy` is open, the host any time. */
 	| { t: 'pick'; itemId: string; candidateIndex: number }
 	| { t: 'settings'; patch: Partial<PartySettings> }
@@ -55,6 +57,8 @@ export type ServerMessage =
 	| { t: 'state'; state: PartyState }
 	| { t: 'error'; code: ErrorCode }
 	| { t: 'search.results'; q: string; results: SearchResult[] }
+	/** Only the Player gets these. */
+	| { t: 'emote'; emote: Emote; from: GuestId }
 	| { t: 'ended' };
 
 /** Join-code alphabet: 20 symbols with the look-alikes (B/8, I/1, O/0, Q, S/5, Z/2) left out. */
@@ -64,3 +68,8 @@ export const NICKNAME_MAX = 24;
 /** How long the adder has to pick when the match is uncertain, and how many candidates they see. */
 export const CONFIRM_MS = 10_000;
 export const CONFIRM_CHOICES = 3;
+
+export const EMOTES = ['😂', '💃', '🍻', '🤘', '😭', '💀'] as const;
+export type Emote = (typeof EMOTES)[number];
+/** Shortest time between two emotes from the same guest. */
+export const EMOTE_GAP_MS = 300;

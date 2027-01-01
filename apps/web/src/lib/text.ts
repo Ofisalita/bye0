@@ -1,4 +1,4 @@
-import type { ErrorCode } from '@bye0/shared';
+import type { ErrorCode, VisualId } from '@bye0/shared';
 import { m } from '#lib/paraglide/messages.js';
 
 const ERRORS: Record<ErrorCode, () => string> = {
@@ -53,3 +53,24 @@ const HINTS: Record<string, () => string> = {
 	chaos: m.preset_chaos_hint
 };
 export const hint = (id: string) => HINTS[id]?.() ?? '';
+
+const VISUAL_NAMES: Record<VisualId, () => string> = {
+	bars: m.visual_bars,
+	sunset: m.visual_sunset,
+	storm: m.visual_storm,
+	'fata-morgana': m.visual_fata_morgana,
+	'liquid-gold': m.visual_liquid_gold,
+	'neon-mandala': m.visual_neon_mandala,
+	rings: m.visual_rings,
+	hurricane: m.visual_hurricane,
+	'stained-glass': m.visual_stained_glass,
+	jelly: m.visual_jelly,
+	fractal: m.visual_fractal,
+	electricity: m.visual_electricity,
+	speed: m.visual_speed,
+	amber: m.visual_amber,
+	'ghost-city': m.visual_ghost_city,
+	bubbles: m.visual_bubbles,
+	mosaic: m.visual_mosaic
+};
+export const visualName = (id: VisualId) => VISUAL_NAMES[id]();

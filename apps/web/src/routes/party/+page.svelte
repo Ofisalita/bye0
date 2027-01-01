@@ -5,19 +5,27 @@
 		canSwap,
 		CONFIRM_MS,
 		GOVERNANCES,
+		heat,
 		isLocked,
 		ORDERINGS,
 		skipVotesNeeded,
+		VISUALS,
 		type PartyContext,
 		type PartySettings,
 		type QueueItem,
-		type Resolution
+		type Resolution,
+		type VisualId
 	} from '@bye0/shared';
 	import CandidatePicker from '#lib/CandidatePicker.svelte';
+	import EmoteDock from '#lib/EmoteDock.svelte';
+	import FireBanner from '#lib/FireBanner.svelte';
+	import FireButton from '#lib/FireButton.svelte';
+	import Flame from '#lib/Flame.svelte';
+	import Flames from '#lib/Flames.svelte';
 	import { m } from '#lib/paraglide/messages.js';
 	import { getLocale } from '#lib/paraglide/runtime.js';
 	import { party } from '#lib/party.svelte.ts';
-	import { duration, errorText, label } from '#lib/text.ts';
+	import { duration, errorText, label, visualName } from '#lib/text.ts';
 
 	// Choices for the host's limits; null turns a limit off.
 	const MAX_DURATION_CHOICES = [null, 5, 7, 10, 15, 20, 30].map((min) => min && min * 60_000);
@@ -121,7 +129,10 @@
 
 	const nameOf = (id: string) => s?.guests.find((g) => g.id === id)?.nickname ?? '?';
 	const subtitle = (item: QueueItem) =>
-		[item.artists.join(', '), s?.settings.showAttribution ? m.added_by({ name: nameOf(item.addedBy) }) : '']
+		(item.returned
+			? [m.came_back(), item.artists.join(', ')]
+			: [item.artists.join(', '), s?.settings.showAttribution ? m.added_by({ name: nameOf(item.addedBy) }) : '']
+		)
 			.filter(Boolean)
 			.join(' · ');
 
@@ -213,19 +224,32 @@
 			</section>
 		{/if}
 
-		<section class="card">
-			<h2>{m.now_playing()}</h2>
+		<section class="card now" style:--heat={np ? heat(np.item, members) : 0}>
 			{#if np}
+				<Flames heat={heat(np.item, members)} />
 				<div class="row">
-					<div class="grow">
-						<p class="ellipsis"><strong>{np.item.title}</strong></p>
-						<p class="dim ellipsis">{subtitle(np.item)}</p>
+					<div class="grow playing">
+						<h2>{m.now_playing()}</h2>
+						<div>
+							<p class="ellipsis"><strong>{np.item.title}</strong></p>
+							<p class="dim ellipsis">{subtitle(np.item)}</p>
+						</div>
+						<div class="actions">
+							{#if tally && (skip?.kind === 'vote' || voted)}
+								<button class="small" disabled={voted} onclick={() => party.send({ t: 'skip' })}>
+									{(voted ? m.skip_voted : m.skip_vote)(tally)}
+								</button>
+							{:else}
+								<button class="small" disabled={skip?.kind !== 'apply'} onclick={() => party.send({ t: 'skip' })}>{m.skip()}</button>
+							{/if}
+							{#if canPick(np.item)}
+								<button class="small" aria-expanded={picking === np.item.id} onclick={() => (picking = picking === np.item.id ? null : np.item.id)}>
+									{m.change_version()}
+								</button>
+							{/if}
+						</div>
 					</div>
-					{#if canPick(np.item)}
-						<button class="small" aria-expanded={picking === np.item.id} onclick={() => (picking = picking === np.item.id ? null : np.item.id)}>
-							{m.change_version()}
-						</button>
-					{/if}
+					<FireButton item={np.item} big />
 				</div>
 				{#if picking === np.item.id}
 					<CandidatePicker item={np.item} onpick={(i) => pick(np.item.id, i)} />
@@ -235,14 +259,8 @@
 				{:else if np.paused}
 					<p class="dim">{m.paused()}</p>
 				{/if}
-				{#if tally && (skip?.kind === 'vote' || voted)}
-					<button disabled={voted} onclick={() => party.send({ t: 'skip' })}>
-						{(voted ? m.skip_voted : m.skip_vote)(tally)}
-					</button>
-				{:else}
-					<button disabled={skip?.kind !== 'apply'} onclick={() => party.send({ t: 'skip' })}>{m.skip()}</button>
-				{/if}
 			{:else}
+				<h2>{m.now_playing()}</h2>
 				<p class="dim">{s.started ? m.nothing_playing() : m.not_started()}</p>
 			{/if}
 			{#if canManage && !s.playerId}
@@ -303,7 +321,7 @@
 			{#each s.queue as item, index (item.id)}
 				{@const earlier = swapTarget(index, -1)}
 				{@const later = swapTarget(index, 1)}
-				<div class="row song">
+				<div class="row song" style:--heat={heat(item, members)}>
 					<div class="grow">
 						<p class="ellipsis">{item.title}</p>
 						<p class="dim ellipsis">{subtitle(item)}</p>
@@ -326,17 +344,6 @@
 							↓
 						</button>
 					{/if}
-					{#if ordering?.usesUpvotes}
-						<button
-							class="small upvote"
-							aria-label={m.upvote()}
-							aria-pressed={party.you !== null && Object.hasOwn(item.upvotes, party.you)}
-							disabled={item.addedBy === party.you}
-							onclick={() => party.send({ t: 'upvote', itemId: item.id })}
-						>
-							▲ {Object.keys(item.upvotes).length}
-						</button>
-					{/if}
 					{#if canPick(item)}
 						<button class="small" aria-expanded={picking === item.id} onclick={() => (picking = picking === item.id ? null : item.id)}>
 							{m.change_version()}
@@ -348,13 +355,24 @@
 					{#if may({ type: 'remove', item })}
 						<button class="small danger" onclick={() => party.send({ t: 'remove', itemId: item.id })}>{m.remove()}</button>
 					{/if}
+					<FireButton {item} />
 				</div>
 				{#if picking === item.id}
 					<CandidatePicker {item} onpick={(i) => pick(item.id, i)} />
 				{/if}
 			{:else}
-				<p class="dim">{m.queue_empty()}</p>
+				{#if !s.comeback}<p class="dim">{m.queue_empty()}</p>{/if}
 			{/each}
+			{#if s.comeback}
+				<p class="dim">{m.comeback_hint()}</p>
+				<div class="row comeback">
+					<div class="grow">
+						<p class="ellipsis">{s.comeback.title}</p>
+						<p class="dim ellipsis">{s.comeback.artists.join(', ')}</p>
+					</div>
+					<p class="fires" role="img" aria-label={m.fire_count({ count: s.comeback.fires })}><Flame size={14} />{s.comeback.fires}</p>
+				</div>
+			{/if}
 		</section>
 
 		{#if party.isHost}
@@ -408,6 +426,14 @@
 				<label class="row">
 					<input
 						type="checkbox"
+						checked={s.settings.autoPick}
+						onchange={(e) => party.send({ t: 'settings', patch: { autoPick: e.currentTarget.checked } })}
+					/>
+					{m.auto_pick()}
+				</label>
+				<label class="row">
+					<input
+						type="checkbox"
 						checked={s.settings.allowCollections}
 						onchange={(e) => party.send({ t: 'settings', patch: { allowCollections: e.currentTarget.checked } })}
 					/>
@@ -420,6 +446,18 @@
 						onchange={(e) => party.send({ t: 'settings', patch: { showAttribution: e.currentTarget.checked } })}
 					/>
 					{m.show_attribution()}
+				</label>
+				<label>
+					<span class="dim">{m.visual()}</span>
+					<select
+						value={s.settings.visual ?? ''}
+						onchange={(e) => party.send({ t: 'settings', patch: { visual: (e.currentTarget.value || null) as VisualId | null } })}
+					>
+						<option value="">{m.visual_every_song()}</option>
+						{#each VISUALS as id (id)}
+							<option value={id}>{visualName(id)}</option>
+						{/each}
+					</select>
 				</label>
 			</section>
 
@@ -489,7 +527,10 @@
 		{#if party.isHost}
 			<button class="danger" onclick={end}>{m.end_party()}</button>
 		{/if}
+		<EmoteDock />
 	</main>
+
+	<FireBanner />
 
 	{#if party.error}
 		<p class="toast" role="alert">{errorText(party.error)}</p>
@@ -514,6 +555,22 @@
 		color: var(--accent-text);
 		font-weight: 700;
 		text-decoration: none;
+	}
+	/* The last card can scroll clear of the emote button. */
+	.page:has(header) {
+		padding-bottom: 88px;
+	}
+	.comeback {
+		padding: 10px 12px;
+		border: 1.5px dashed color-mix(in srgb, var(--text-dim) 60%, transparent);
+		border-radius: 10px;
+	}
+	.fires {
+		display: flex;
+		align-items: center;
+		gap: 5px;
+		font-weight: 700;
+		color: var(--accent);
 	}
 	input[type='range'] {
 		width: 100%;
@@ -548,19 +605,33 @@
 	.lobby {
 		outline: 2px solid var(--accent);
 	}
+	.now {
+		position: relative;
+		isolation: isolate;
+		box-shadow: 0 0 calc(var(--heat) * 48px) calc(var(--heat) * 5px) color-mix(in srgb, var(--accent) 80%, transparent);
+		transition: box-shadow 0.4s;
+	}
+	.playing {
+		display: grid;
+		grid-template-columns: minmax(0, 1fr);
+		gap: 10px;
+	}
+	.actions {
+		display: flex;
+		flex-wrap: wrap;
+		gap: 8px;
+	}
 	/* Too many buttons for one line: they drop under the title. */
 	.song {
+		margin: -3px -8px;
+		padding: 6px 8px;
+		border-radius: 10px;
+		background: color-mix(in srgb, var(--accent) calc(var(--heat) * 28%), transparent);
+		transition: background 0.4s;
 		flex-wrap: wrap;
 		justify-content: flex-end;
 	}
 	.song > .grow {
 		flex-basis: 50%;
-	}
-	.upvote {
-		white-space: nowrap;
-	}
-	.upvote[aria-pressed='true'] {
-		background: var(--accent);
-		color: var(--accent-text);
 	}
 </style>
