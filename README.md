@@ -95,7 +95,7 @@ bye0 is in early development.
 | searching for a song by name | ✅ (with the matching service) |
 | more party styles (song battles, minigames to settle skips, a rotating DJ crown…) | 🚧 |
 | "your song is next" notifications | 🚧 |
-| visualizers on the player's screen | ✅ in Chrome or Edge on a computer; other browsers 🚧 |
+| visualizers on the player's screen | ✅ they move to the music in Chrome or Edge on a computer, and to a beat of their own in other browsers and on phones |
 | skins | later |
 
 ## Run your own

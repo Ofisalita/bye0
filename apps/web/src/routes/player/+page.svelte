@@ -30,10 +30,13 @@
 	/** `video`: big video with a side rail. `queue`: small video, big queue. Kept per device. */
 	let layout = $state<'video' | 'queue'>(localStorage.getItem(LAYOUT_KEY) === 'queue' ? 'queue' : 'video');
 
-	/** This tab's own sound, while the visualizer is on. Not kept: the browser asks again every time. */
+	let visual = $state(false);
+	/** This tab's own sound, for the visualizer, where the browser lets it be heard. Not kept: it asks again every time. */
 	let sound = $state.raw<MediaStream | null>(null);
 	let visualError = $state('');
 	const hearsTab = canHearTab();
+	/** Whether YouTube is playing right now. */
+	let playing = $state(false);
 
 	const s = $derived(party.state);
 	const np = $derived(s?.nowPlaying ?? null);
@@ -104,15 +107,18 @@
 
 	async function startVisual() {
 		visualError = '';
+		if (!hearsTab) return void (visual = true);
 		const heard = await hearTab();
 		if (!heard) return void (visualError = m.visual_no_sound());
 		sound = heard;
+		visual = true;
 		// From the browser's own "stop sharing".
 		heard.getAudioTracks()[0]!.addEventListener('ended', stopVisual);
 	}
 	function stopVisual() {
 		sound?.getTracks().forEach((t) => t.stop());
 		sound = null;
+		visual = false;
 	}
 
 	async function start() {
@@ -130,6 +136,7 @@
 			events: {
 				onReady: (e) => (player = e.target),
 				onStateChange: (e) => {
+					playing = e.data === yt.PlayerState.PLAYING;
 					const item = party.state?.nowPlaying?.item;
 					if (e.data === yt.PlayerState.ENDED && item) party.send({ t: 'player.ended', itemId: item.id });
 				},
@@ -150,7 +157,7 @@
 {:else if !s}
 	<main class="page"><p class="dim">{m.connecting()}</p></main>
 {:else}
-	<main class="stage" class:queue={!sound && layout === 'queue'} class:visual={sound}>
+	<main class="stage" class:queue={!visual && layout === 'queue'} class:visual>
 		<!-- Nothing may be drawn over the video (YouTube's Required Minimum Functionality). -->
 		<div class="video">
 			<div class="frame" class:hidden={!active}><div bind:this={frame}></div></div>
@@ -170,10 +177,11 @@
 		<!-- Beside the video, never over it. -->
 		<div class="fire"><Flames heat={np ? heat(np.item, s.guests) : 0} max={36} /></div>
 		<div class="air"><Emotes {party} /></div>
-		{#if sound}
+		{#if visual}
 			<div class="visualizer">
 				<Visualizer
 					{sound}
+					{playing}
 					chosen={s.settings.visual}
 					song={np?.item.id ?? ''}
 					onfail={() => {
@@ -235,16 +243,17 @@
 				<p class="code">{s.code}</p>
 			</div>
 			<div class="layout">
-				{#if sound}
+				{#if visual}
 					<button class="small" onclick={stopVisual}>{m.visual_stop()}</button>
 				{:else}
-					<button class="small" onclick={switchLayout}>
+					<button class="small switch" onclick={switchLayout}>
 						{layout === 'video' ? m.player_layout_queue() : m.player_layout_video()}
 					</button>
-					{#if hearsTab && active}
+					{#if active}
 						<button class="small" onclick={startVisual}>{m.visual_start()}</button>
 					{/if}
 				{/if}
+				{#if visual && !sound}<p class="dim">{m.visual_own_beat()}</p>{/if}
 				{#if visualError}<p class="dim" role="status">{visualError}</p>{/if}
 			</div>
 		</section>
@@ -432,9 +441,31 @@
 		}
 		.video {
 			aspect-ratio: 16 / 9;
+			/* Or the 200px minimum would make it wider than a small phone. */
+			width: 100%;
 		}
-		.layout,
-		.visualizer {
+		.switch {
+			display: none;
+		}
+		/* The visualizer takes the queue's place, down to the next song, and the join code's. */
+		.stage.visual {
+			grid-template:
+				'video' auto
+				'now' auto
+				'visual' minmax(0, 1fr)
+				'next' auto
+				'join' auto / minmax(0, 1fr);
+		}
+		.visual .song ~ .song,
+		.visual .join > :not(.layout) {
+			display: none;
+		}
+	}
+
+	/* A phone on its side, or a small one: no room for the queue next to the visualizer. */
+	@media (orientation: landscape) and (max-height: 500px), (orientation: portrait) and (max-height: 600px) {
+		.visual .next,
+		.visual .join > :not(.layout) {
 			display: none;
 		}
 	}

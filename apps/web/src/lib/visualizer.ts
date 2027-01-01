@@ -1,5 +1,6 @@
 import type { VisualId } from '@bye0/shared';
-import { createBars } from '#lib/bars.ts';
+import { createBars, hearBars, pulseBars } from '#lib/bars.ts';
+import type { Pulse } from '#lib/pulse.ts';
 
 /** The MilkDrop preset behind each visualizer, by its author's name for it. */
 const PRESETS: Record<Exclude<VisualId, 'bars'>, string> = {
@@ -58,17 +59,24 @@ export interface Visualizer {
 }
 
 /**
- * Draws the music in `sound`, at whatever size the canvases have: presets on `canvas`, bars on
- * `flat`, since a canvas can't switch between 3D and 2D. Throws without WebGL 2.
+ * Draws the music in `sound`, or else the made-up beat in `pulse`, at whatever size the canvases
+ * have: presets on `canvas`, bars on `flat`, since a canvas can't switch between 3D and 2D.
+ * `playing` only matters to the pulse. Throws without WebGL 2.
  */
-export async function startVisualizer(canvas: HTMLCanvasElement, flat: HTMLCanvasElement, sound: MediaStream): Promise<Visualizer> {
+export async function startVisualizer(
+	canvas: HTMLCanvasElement,
+	flat: HTMLCanvasElement,
+	sound: MediaStream | null,
+	pulse: Pulse,
+	playing: () => boolean
+): Promise<Visualizer> {
 	// Close to a megabyte, so only for the screens that use it.
 	const [butterchurn, presets] = (await Promise.all([import('butterchurn'), import('butterchurn-presets')])).map(unwrap) as [
 		typeof import('butterchurn').default,
 		typeof import('butterchurn-presets').default
 	];
 	const all = presets.getPresets();
-	const audio = new AudioContext();
+	const audio = sound && new AudioContext();
 	const size = () => {
 		const scale = Math.min(1, MAX_WIDTH / (canvas.clientWidth || 1));
 		return [Math.max(1, Math.round(canvas.clientWidth * scale)), Math.max(1, Math.round(canvas.clientHeight * scale))] as const;
@@ -86,23 +94,36 @@ export async function startVisualizer(canvas: HTMLCanvasElement, flat: HTMLCanva
 	try {
 		engine = butterchurn.createVisualizer(audio, canvas, { width: canvas.width, height: canvas.height, pixelRatio: 1 });
 	} catch (err) {
-		audio.close();
+		audio?.close();
 		throw err;
 	}
 	const running = engine;
-	const source = audio.createMediaStreamSource(sound);
-	running.connectAudio(source);
-	const drawBars = createBars(flat, source);
+	let targets = pulseBars(pulse);
+	if (audio) {
+		const source = audio.createMediaStreamSource(sound);
+		running.connectAudio(source);
+		targets = hearBars(source);
+	}
+	const drawBars = createBars(flat, targets);
 	const observer = new ResizeObserver(resize);
 	observer.observe(canvas);
 	let first = true;
 	let barsOn = false;
 	let last = performance.now();
+	/** A preset picked during a pause still has to blend in. */
+	let blendedAt = 0;
 	let frame = 0;
 	const draw = () => {
 		const now = performance.now();
-		if (barsOn) drawBars((now - last) / 1000);
-		else if (!first) running.render();
+		const seconds = (now - last) / 1000;
+		// Capped, so a tab that was hidden doesn't jump ahead.
+		if (!audio) pulse.advance(Math.min(0.05, seconds), playing());
+		if (barsOn) drawBars(seconds);
+		else if (!first && audio) running.render();
+		else if (!first && (!pulse.still || now < blendedAt)) {
+			const wave = pulse.wave();
+			running.render({ audioLevels: { timeByteArray: wave, timeByteArrayL: wave, timeByteArrayR: wave } });
+		}
 		last = now;
 		frame = requestAnimationFrame(draw);
 	};
@@ -113,12 +134,13 @@ export async function startVisualizer(canvas: HTMLCanvasElement, flat: HTMLCanva
 			flat.hidden = !barsOn;
 			if (id === 'bars') return;
 			running.loadPreset(all[PRESETS[id]]!, first ? 0 : BLEND_SECONDS);
+			blendedAt = performance.now() + BLEND_SECONDS * 1000 + 500;
 			first = false;
 		},
 		destroy() {
 			cancelAnimationFrame(frame);
 			observer.disconnect();
-			audio.close();
+			audio?.close();
 		}
 	};
 }

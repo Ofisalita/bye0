@@ -61,6 +61,7 @@
 	"visual_start": "Visualizer",
 	"visual_stop": "Turn visualizer off",
 	"visual_no_sound": "The visualizer needs this tab's sound. Try again and share this tab with its audio.",
+	"visual_own_beat": "Moves to its own beat, not to the sound.",
 	"visual_failed": "This device can't draw the visualizer.",
 	"visual_bars": "Classic bars",
 	"visual_sunset": "Sunset",

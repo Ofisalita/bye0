@@ -61,6 +61,7 @@
 	"visual_start": "Visualizador",
 	"visual_stop": "Apagar visualizador",
 	"visual_no_sound": "El visualizador necesita el sonido de esta pestaña. Intenta de nuevo y comparte esta pestaña con su audio.",
+	"visual_own_beat": "Se mueve a su propio ritmo, no al del sonido.",
 	"visual_failed": "Este dispositivo no puede dibujar el visualizador.",
 	"visual_bars": "Barras clásicas",
 	"visual_sunset": "Atardecer",
