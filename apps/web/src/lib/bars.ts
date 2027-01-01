@@ -1,3 +1,5 @@
+import type { Pulse } from '#lib/pulse.ts';
+
 const BANDS = 36;
 const LOWEST_HZ = 45;
 const HIGHEST_HZ = 9_000;
@@ -22,9 +24,8 @@ const color = (height: number) =>
 		: `hsl(${353 + (height - 0.55) * 100} 100% ${65 + (height - 0.55) * 16}%)`;
 const COLORS = Array.from({ length: ROWS }, (_, row) => color(row / ROWS));
 
-/** The classic spectrum bars: blocks, caps that hang before they drop, and a floor that reflects them. */
-export function createBars(canvas: HTMLCanvasElement, source: AudioNode): (seconds: number) => void {
-	const ctx = canvas.getContext('2d')!;
+/** Returns how full each bar should be right now, 0 to 1, from the sound in `source`. */
+export function hearBars(source: AudioNode): () => number[] {
 	const analyser = new AnalyserNode(source.context, { fftSize: 4096, smoothingTimeConstant: 0 });
 	source.connect(analyser);
 	const bins = new Float32Array(analyser.frequencyBinCount);
@@ -32,16 +33,31 @@ export function createBars(canvas: HTMLCanvasElement, source: AudioNode): (secon
 	const edge = (i: number) => (LOWEST_HZ * (HIGHEST_HZ / LOWEST_HZ) ** ((i - 0.5) / (BANDS - 1))) / hzPerBin;
 	const bars = Array.from({ length: BANDS }, (_, i) => {
 		const from = Math.round(edge(i));
-		return { from, to: Math.max(from + 1, Math.round(edge(i + 1))), level: 0, cap: 0, fall: 0 };
+		return { from, to: Math.max(from + 1, Math.round(edge(i + 1))) };
 	});
+	return () => {
+		analyser.getFloatFrequencyData(bins);
+		return bars.map((bar, i) => {
+			const db = Math.max(...bins.subarray(bar.from, bar.to));
+			return Math.max(0, Math.min(1, (db - QUIET_DB + i * TILT_DB) / RANGE_DB));
+		});
+	};
+}
+
+/** The same, from a made-up beat. */
+export const pulseBars = (pulse: Pulse) => (): number[] => Array.from({ length: BANDS }, (_, i) => pulse.level(i, BANDS));
+
+/** The classic spectrum bars: blocks, caps that hang before they drop, and a floor that reflects them. */
+export function createBars(canvas: HTMLCanvasElement, targets: () => number[]): (seconds: number) => void {
+	const ctx = canvas.getContext('2d')!;
+	const bars = Array.from({ length: BANDS }, () => ({ level: 0, cap: 0, fall: 0 }));
 	let bass = 0;
 
 	return (seconds) => {
 		const dt = Math.min(0.05, seconds);
-		analyser.getFloatFrequencyData(bins);
+		const now = targets();
 		bars.forEach((bar, i) => {
-			const db = Math.max(...bins.subarray(bar.from, bar.to));
-			const target = Math.max(0, Math.min(1, (db - QUIET_DB + i * TILT_DB) / RANGE_DB));
+			const target = now[i]!;
 			bar.level = target > bar.level ? bar.level + (target - bar.level) * Math.min(1, dt * 32) : Math.max(target, bar.level - dt * 1.5);
 			if (bar.level >= bar.cap) {
 				bar.cap = bar.level;

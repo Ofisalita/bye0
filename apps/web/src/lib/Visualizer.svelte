@@ -1,11 +1,21 @@
-<!-- Draws the music it hears in `sound`. -->
+<!-- Draws the music it hears in `sound`, or a made-up beat when there is none to hear. -->
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
 	import { VISUALS, type VisualId } from '@bye0/shared';
+	import { createPulse } from '#lib/pulse.ts';
 	import { startVisualizer, type Visualizer } from '#lib/visualizer.ts';
 
 	/** `chosen`: the one to show; without it, every new `song` brings a different one. */
-	let { sound, chosen, song, onfail }: { sound: MediaStream; chosen: VisualId | null; song: string; onfail: () => void } = $props();
+	let {
+		sound,
+		playing,
+		chosen,
+		song,
+		onfail
+	}: { sound: MediaStream | null; playing: boolean; chosen: VisualId | null; song: string; onfail: () => void } = $props();
+
+	const pulse = createPulse();
+	$effect(() => pulse.restart(song));
 
 	let canvas: HTMLCanvasElement;
 	let flat: HTMLCanvasElement;
@@ -16,7 +26,7 @@
 
 	onMount(async () => {
 		try {
-			const started = await startVisualizer(canvas, flat, sound);
+			const started = await startVisualizer(canvas, flat, sound, pulse, () => playing);
 			if (gone) started.destroy();
 			else visualizer = started;
 		} catch (err) {

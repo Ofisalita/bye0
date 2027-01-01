@@ -205,9 +205,14 @@ shut down in 2022 (only static dumps remain).
 ## 8. Roadmap (post-v1, in dependency order)
 
 1. **Skins** — on top of the v1 theming layer.
-2. **Visualizer** — *shipped for Chrome and its relatives on a computer.* The page can't read YouTube's audio
-   directly, but there it can ask to share its own tab and hear that (`getDisplayMedia` + Web Audio); no microphone.
-   Still open: the other browsers, and **whether YouTube's terms allow analysing the sound (unverified)**.
+2. **Visualizer** — *shipped.* The page can't read YouTube's audio directly. Chrome and its relatives on a computer
+   can ask to share their own tab and hear that (`getDisplayMedia` + Web Audio); no microphone. Firefox
+   ([bug 1541425](https://bugzilla.mozilla.org/show_bug.cgi?id=1541425)), Safari and phones can't, so there the same
+   visualizers move to a generated beat that only follows play, pause and song changes, and the Player says so.
+   Still open: **whether YouTube's terms allow analysing the sound.** The
+   [developer policies](https://developers.google.com/youtube/terms/developer-policies) (III.I, checked 2026-12-31) forbid
+   apps to "separate, isolate, or modify the audio or video components", and don't mention analysis. The generated beat
+   doesn't touch the audio.
 3. **Auto-fill** — *first step shipped:* an empty queue brings back songs that got fire in the current party.
    Next, songs the party hasn't heard (parties are ephemeral). Candidate sources:
    ListenBrainz / Last.fm similar-artist/track APIs **(verify terms and limits)**. Spotify recommendations aren't
